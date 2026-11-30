@@ -145,10 +145,19 @@
 
 <div class="main">
 
+<div id="scopeBar" class="card" style="display:none;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span style="font-weight:700;font-size:0.9rem;">👁️ Viendo</span>
+    <select id="scopeSelect" onchange="cambiarScope(this.value)" style="width:auto;min-width:200px;"></select>
+    <span id="scopeTrimWrap" style="display:none;font-size:0.82rem;color:var(--text2);align-items:center;gap:6px;">
+        Inicio de trimestres: <select id="scopeTrim" onchange="guardarInicioTrimestre(this.value)" style="width:auto;"></select>
+    </span>
+</div>
+
 <div id="sec-registro" class="section active">
     <div class="card">
         <div class="card-title">Nueva venta</div>
         <div class="form-grid">
+            <div class="form-group" id="grupoANombre" style="display:none;"><label>A nombre de *</label><select id="ventaANombre"></select></div>
             <div class="form-group"><label>Tipo de Seguro *</label><select id="tipoSeguro" onchange="onTipoChange()"><option value="">Selecciona...</option></select></div>
             <div class="form-group"><label>Nivel / Variante</label><select id="nivelSeguro" disabled onchange="calcular()"><option value="">—</option></select></div>
             <div class="form-group"><label>Nº Póliza *</label><input type="text" id="numeroPoliza" placeholder="12345678"></div>
@@ -203,7 +212,7 @@
 </div>
 
 <div id="sec-trimestres" class="section">
-    <div class="info-box"><strong>Trimestres:</strong> T1 = Dic·Ene·Feb &nbsp;|&nbsp; T2 = Mar·Abr·May &nbsp;|&nbsp; T3 = Jun·Jul·Ago &nbsp;|&nbsp; T4 = Sep·Oct·Nov<br><small>Los puntos se asignan según el <strong>mes contable</strong> de cada venta.</small></div>
+    <div class="info-box" id="trimestreInfo"><strong>Trimestres naturales.</strong><br><small>Los puntos se asignan según el <strong>mes contable</strong> de cada venta.</small></div>
     <div class="year-select"><label>Año:</label><select id="trimestreAnio" onchange="renderTrimestres()"><option value="2025">2025</option><option value="2026" selected>2026</option><option value="2027">2027</option></select></div>
     <div class="trimestre-grid" id="trimestreGrid"></div>
     <div style="margin-top:14px;text-align:center;"><button class="btn btn-success" onclick="exportarTrimestresCSV()">📥 Exportar trimestres CSV</button></div>
@@ -295,7 +304,7 @@
 <div id="sec-admin" class="section">
     <div class="info-box">
         <strong>Altas de usuario:</strong> las cuentas se crean en el panel de Supabase (Authentication → Add user).
-        Después aparecerán aquí para asignarles perfil, equipo y objetivos.
+        Aparecen aquí automáticamente como «Gestor Comercial»; ajusta perfil, mánager, objetivos e inicio de trimestres.
     </div>
     <div class="card">
         <div class="card-title">Objetivos por perfil (mensuales)</div>
@@ -308,7 +317,7 @@
         <p style="font-size:0.82rem;color:var(--text3);margin-bottom:12px;line-height:1.5;">Asigna perfil y, para comerciales y CEO, el mánager responsable. El objetivo propio es opcional (vacío o 0 = usa el del perfil).</p>
         <div class="table-wrap">
             <table><thead><tr>
-                <th>Nombre</th><th>Perfil</th><th>Mánager</th><th>Meta Valor</th><th>Meta Puntos</th><th>Activo</th><th></th>
+                <th>Nombre</th><th>Perfil</th><th>Mánager</th><th>Meta Valor</th><th>Meta Puntos</th><th>Inicio trim.</th><th>Activo</th><th></th>
             </tr></thead><tbody id="tbodyAdmin"></tbody></table>
         </div>
     </div>
@@ -450,7 +459,7 @@ let sortCol='fecha',sortDir=-1,paginaActual=1;
 const POR_PAGINA=25;
 let _ventaEliminarId=null,_chartInstance=null;
 // --- Perfiles y equipos ---
-let perfil=null,rolActual='comercial',rolesObjetivos={},ventasEquipo=[],equipoPerfiles=[],perfilesMap={};
+let perfil=null,rolActual='comercial',rolesObjetivos={},ventasEquipo=[],equipoPerfiles=[],perfilesMap={},vistaScope='equipo';
 const ROL_LABEL={admin:'Administrador',manager:'Mánager',comercial:'Gestor Comercial',ceo:'Comercial Externo por Objetivos'};
 function esAdmin(){return rolActual==='admin';}
 function esManager(){return rolActual==='manager';}
@@ -461,6 +470,66 @@ function metaEfectiva(p){
     const mv=(+p.meta_valor>0)?+p.meta_valor:+rd.meta_valor||0;
     const mp=(+p.meta_puntos>0)?+p.meta_puntos:+rd.meta_puntos||0;
     return{mv,mp};
+}
+
+// === Vista del mánager: "scope" (equipo / un trabajador / mis ventas) ===
+function miEquipo(){return equipoPerfiles.filter(p=>p.manager_id===usuarioId);}
+function ventasVista(){
+    if(!esManager()||vistaScope==='mio')return ventas;
+    if(vistaScope&&vistaScope!=='equipo')return ventasEquipo.filter(v=>v.usuarioId===vistaScope);
+    const ids=new Set(miEquipo().map(p=>p.id));
+    return ventasEquipo.filter(v=>ids.has(v.usuarioId));
+}
+function metaVista(){
+    if(!esManager())return{mv:parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0,mp:parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0};
+    if(vistaScope==='mio')return{mv:0,mp:0};
+    if(vistaScope&&vistaScope!=='equipo'){const p=perfilesMap[vistaScope];return p?metaEfectiva(p):{mv:0,mp:0};}
+    let mv=0,mp=0;miEquipo().forEach(p=>{const m=metaEfectiva(p);mv+=m.mv;mp+=m.mp;});return{mv,mp};
+}
+function anclaTrimestreVista(){
+    if(esManager()){
+        if(vistaScope&&vistaScope!=='equipo'&&vistaScope!=='mio'){const p=perfilesMap[vistaScope];return (p&&+p.trimestre_inicio_mes)||1;}
+        if(vistaScope==='equipo'){const set=new Set(miEquipo().map(p=>+p.trimestre_inicio_mes||1));return set.size===1?[...set][0]:1;}
+    }
+    return (perfil&&+perfil.trimestre_inicio_mes)||1;
+}
+function trimestresDef(anio){
+    const a=anclaTrimestreVista();
+    const mesId=(off)=>{const base=(a-1)+off;const y=anio+Math.floor(base/12);const m=((base%12)+12)%12;return `${y}-${String(m+1).padStart(2,'0')}`;};
+    return [0,1,2,3].map(q=>({n:'T'+(q+1),m:[mesId(q*3),mesId(q*3+1),mesId(q*3+2)]}));
+}
+function renderVista(){renderTabla();renderStats();renderTrimestres();renderResumen();}
+const MESES_LARGO=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+function optsMeses(selMes){return MESES_LARGO.map((m,i)=>`<option value="${i+1}" ${(+selMes||1)===(i+1)?'selected':''}>${m}</option>`).join('');}
+function poblarScope(){
+    const sel=document.getElementById('scopeSelect');if(!sel)return;
+    const eq=miEquipo();
+    if(!eq.some(p=>p.id===vistaScope)&&vistaScope!=='mio')vistaScope='equipo';
+    sel.innerHTML='<option value="equipo">Todo el equipo (agregado)</option>'+
+        eq.map(p=>`<option value="${p.id}">${p.nombre||p.id.slice(0,8)}</option>`).join('')+
+        '<option value="mio">Mis ventas</option>';
+    sel.value=vistaScope;
+    actualizarScopeTrim();
+}
+function cambiarScope(v){vistaScope=v;actualizarScopeTrim();renderVista();}
+function actualizarScopeTrim(){
+    const w=document.getElementById('scopeTrimWrap');if(!w)return;
+    const esTrab=vistaScope&&vistaScope!=='equipo'&&vistaScope!=='mio';
+    w.style.display=esTrab?'':'none';
+    if(esTrab){const p=perfilesMap[vistaScope];document.getElementById('scopeTrim').innerHTML=optsMeses((p&&+p.trimestre_inicio_mes)||1);}
+}
+async function guardarInicioTrimestre(mes){
+    const id=vistaScope;if(!id||id==='equipo'||id==='mio')return;
+    const m=parseInt(mes)||1;setSyncing(true);
+    const{error}=await db.from('perfiles').update({trimestre_inicio_mes:m}).eq('id',id);
+    if(error){console.error(error);toast('Error al guardar inicio de trimestres','error');setSyncing(false);return;}
+    const p=perfilesMap[id];if(p)p.trimestre_inicio_mes=m;
+    renderVista();toast('Inicio de trimestres actualizado ✓','success');setSyncing(false);
+}
+function poblarANombre(){
+    const sel=document.getElementById('ventaANombre');if(!sel)return;
+    sel.innerHTML='<option value="">Yo'+(perfil&&perfil.nombre?' ('+perfil.nombre+')':'')+'</option>'+
+        miEquipo().map(p=>`<option value="${p.id}">${p.nombre||p.id.slice(0,8)}</option>`).join('');
 }
 
 function fromSupabase(v){
@@ -523,6 +592,12 @@ async function cargarPerfilYObjetivos(){
 
 function renderObjetivoInfo(mv,mp){
     const el=document.getElementById('objetivoInfo');if(!el)return;
+    if(esManager()){
+        el.innerHTML=`Perfil: <strong>${ROL_LABEL[rolActual]||rolActual}</strong><br>
+          No tienes objetivo individual. Tu KPI es la <strong>consecución agregada de tu equipo</strong>.<br>
+          Usa el selector <strong>«Viendo»</strong> de arriba para ver los datos de cada trabajador o del equipo.`;
+        return;
+    }
     el.innerHTML=`Perfil: <strong>${ROL_LABEL[rolActual]||rolActual}</strong><br>
       Meta de valor: <strong>${mv?mv.toFixed(2)+' €/mes':'—'}</strong><br>
       Meta de puntos: <strong>${mp?mp.toFixed(0)+' /mes':'—'}</strong>`;
@@ -535,11 +610,13 @@ function configurarUIporRol(){
     const hoy=new Date().toISOString().slice(0,7);
     const vm=document.getElementById('valMes');if(vm&&!vm.value)vm.value=hoy;
     const cem=document.getElementById('cardEquipoMeta');if(cem)cem.style.display=esManager()?'':'none';
+    const sb=document.getElementById('scopeBar');if(sb)sb.style.display=esManager()?'flex':'none';
+    const gan=document.getElementById('grupoANombre');if(gan)gan.style.display=esManager()?'':'none';
 }
 
 async function cargarEquipo(){
     // Perfiles accesibles por RLS (admin: todos; manager: su equipo + él mismo)
-    const{data:perfs}=await db.from('perfiles').select('id,nombre,rol,manager_id,meta_valor,meta_puntos,activo');
+    const{data:perfs}=await db.from('perfiles').select('id,nombre,rol,manager_id,meta_valor,meta_puntos,activo,trimestre_inicio_mes');
     equipoPerfiles=perfs||[];
     perfilesMap={};equipoPerfiles.forEach(p=>perfilesMap[p.id]=p);
     // Ventas accesibles por RLS (manager: propias + equipo; admin: todas)
@@ -550,8 +627,10 @@ async function cargarEquipo(){
         const miembros=equipoPerfiles.filter(p=>esAdmin()||p.manager_id===usuarioId||p.id===usuarioId);
         selP.innerHTML='<option value="">Todas las personas</option>'+miembros.map(p=>`<option value="${p.id}">${p.nombre||p.id.slice(0,8)}</option>`).join('');
     }
+    if(esManager()){poblarScope();poblarANombre();}
     renderValidacion();
     if(esAdmin())renderAdmin();
+    if(esManager())renderVista();
 }
 
 async function logout(){await db.auth.signOut();localStorage.removeItem('perfil');window.location.href='index.html';}
@@ -589,21 +668,35 @@ async function guardarVenta(){
     const notaMovida=document.getElementById('notaMovida').value.trim();
     const notas=document.getElementById('notasVenta').value.trim();
     if(!tipo||!poliza||!precio||!fecha){toast('Completa los campos obligatorios (*)','error');return;}
-    const duplicada=ventas.find(v=>v.poliza===poliza);
+    // Mánager: puede registrar a nombre de un trabajador de su equipo
+    const aNombre=esManager()?(document.getElementById('ventaANombre').value||''):'';
+    const targetId=aNombre||usuarioId;
+    const duplicada=[...ventas,...ventasEquipo].find(v=>v.poliza===poliza);
     if(duplicada){if(!confirm(`Ya existe la póliza "${poliza}" (${duplicada.cliente}, ${fmt(duplicada.fecha)}). ¿Continuar de todas formas?`))return;}
     const seg=seguros[tipo];
     const{rv,rp}=getRatioEnFechaLocal(tipo,nivel||null,fecha);
     const mesFecha=fecha.slice(0,7);
     const movida=mesContable!==mesFecha;
-    const requiereValidacion=!!(perfil&&perfil.manager_id&&(rolActual==='comercial'||rolActual==='ceo'));
-    const venta={id:String(Date.now()),usuarioId,fecha,poliza,cliente,tipoNombre:seg.nombre+(nivel?` (${nivel})`:''),
+    // Validación: alta del propio comercial/CEO con mánager => pendiente. Alta del mánager a nombre de otro => validada directa.
+    const requiereValidacion=!aNombre&&!!(perfil&&perfil.manager_id&&(rolActual==='comercial'||rolActual==='ceo'));
+    const venta={id:String(Date.now()),usuarioId:targetId,fecha,poliza,cliente,tipoNombre:seg.nombre+(nivel?` (${nivel})`:''),
         categoria:seg.categoria,precio,valor:parseFloat((precio*rv/100).toFixed(2)),
         puntos:parseFloat((precio*rp/100).toFixed(2)),mes:mesFecha,mesContable:mesContable||mesFecha,
         movida,notaMovida:movida?notaMovida:'',notas,estado:requiereValidacion?'pendiente':'validada'};
+    const extra={estado:venta.estado};
+    if(aNombre){extra.validada_por=usuarioId;extra.validada_en=new Date().toISOString();}
     setSyncing(true);
-    const{data,error}=await db.from('ventas').insert([{...toSupabase(venta),estado:venta.estado}]).select().single();
+    const{data,error}=await db.from('ventas').insert([{...toSupabase(venta),...extra}]).select().single();
     if(error){console.error(error);toast('Error al guardar la venta','error');setSyncing(false);return;}
     venta.id=String(data.id);
+    // Alta a nombre de un trabajador: recargar datos de equipo y mostrar su vista
+    if(aNombre){
+        limpiarForm();
+        await cargarEquipo();
+        vistaScope=aNombre;poblarScope();renderVista();
+        toast('Venta registrada a nombre de '+((perfilesMap[aNombre]||{}).nombre||'trabajador')+' ✓','success');
+        setSyncing(false);return;
+    }
     // Capturar totales antes de añadir la venta (para detectar si se alcanza el objetivo)
     const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
     const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
@@ -612,6 +705,7 @@ async function guardarVenta(){
     const prevTv=prevMes.reduce((s,v)=>s+(+v.valor),0);
     const prevTp=prevMes.reduce((s,v)=>s+(+v.puntos),0);
     ventas.unshift(venta);
+    if(esManager())ventasEquipo.unshift(venta);
     // Mostrar stats del mes de la venta recién guardada
     _mesStats=venta.mesContable;
     renderTabla();renderStats();renderTrimestres();renderResumen();limpiarForm();
@@ -798,7 +892,7 @@ function renderTabla(){
     const cf=document.getElementById('filtroCategoria').value;
     const busq=(document.getElementById('filtroBusqueda')?.value||'').toLowerCase().trim();
     const tbody=document.getElementById('tbodyVentas');
-    let lista=[...ventas];
+    let lista=[...ventasVista()];
     if(mf)lista=lista.filter(v=>(v.mesContable||v.mes)===mf);
     if(cf)lista=lista.filter(v=>v.categoria===cf);
     if(busq)lista=lista.filter(v=>v.cliente.toLowerCase().includes(busq)||v.poliza.toLowerCase().includes(busq));
@@ -823,12 +917,12 @@ function renderTabla(){
     if(!lista.length){tbody.innerHTML='<tr><td colspan="9" class="empty-state">No hay ventas para este filtro</td></tr>';renderPaginacion(0,1);return;}
     tbody.innerHTML=pag.map(v=>`<tr class="${v.movida?'movida':''} ${v.estado==='pendiente'?'pendiente':v.estado==='rechazada'?'rechazada':''}">
         <td>${fmt(v.fecha)}</td><td style="font-family:'DM Mono',monospace;">${v.poliza}</td>
-        <td>${v.cliente}${v.notas?` <span title="${v.notas.replace(/"/g,'&quot;')}" style="cursor:help;color:var(--text3);">📝</span>`:''}</td>
+        <td>${v.usuarioId!==usuarioId?`<span style="color:var(--text3);font-size:0.72rem;">${((perfilesMap[v.usuarioId]||{}).nombre||'').split(' ')[0]||'—'} · </span>`:''}${v.cliente}${v.notas?` <span title="${v.notas.replace(/"/g,'&quot;')}" style="cursor:help;color:var(--text3);">📝</span>`:''}</td>
         <td><span class="badge badge-${v.categoria}">${v.tipoNombre}</span>${v.movida?'<span class="badge badge-moved">↕ movida</span>':''}${v.estado==='pendiente'?'<span class="badge badge-pendiente">⏳ pendiente</span>':v.estado==='rechazada'?'<span class="badge badge-rechazada">✗ rechazada</span>':''}</td>
         <td>${(+v.precio).toFixed(2)}€</td><td style="color:var(--success);font-weight:600;">${(+v.valor).toFixed(2)}€</td>
         <td style="color:var(--accent);font-weight:600;">${(+v.puntos).toFixed(2)}</td>
         <td style="font-family:'DM Mono',monospace;color:${v.movida?'var(--moved)':''};">${v.mesContable||v.mes}</td>
-        <td><button class="btn btn-ghost btn-sm" onclick="abrirEdicion('${v.id}')">✏️</button> <button class="btn btn-danger btn-sm" onclick="eliminarVenta('${v.id}')">🗑</button></td>
+        <td><button class="btn btn-ghost btn-sm" onclick="abrirEdicion('${v.id}')">✏️</button>${v.usuarioId===usuarioId?` <button class="btn btn-danger btn-sm" onclick="eliminarVenta('${v.id}')">🗑</button>`:''}</td>
     </tr>`).join('');
     renderPaginacion(total,totalPags);
 }
@@ -861,20 +955,20 @@ function colorMeta(actual,meta){
 }
 
 function renderStats(){
-    const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
-    const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
-    const totalImporte = ventas.reduce((s,v)=>s+(+v.precio),0);
-    const totalValor   = ventas.reduce((s,v)=>s+(+v.valor),0);
-    const totalPuntos  = ventas.reduce((s,v)=>s+(+v.puntos),0);
+    const{mv:metaV,mp:metaP}=metaVista();
+    const vv            = ventasVista();
+    const totalImporte = vv.reduce((s,v)=>s+(+v.precio),0);
+    const totalValor   = vv.reduce((s,v)=>s+(+v.valor),0);
+    const totalPuntos  = vv.reduce((s,v)=>s+(+v.puntos),0);
     const mes          = _mesStats||new Date().toISOString().slice(0,7);
-    const mesMes       = ventas.filter(v=>(v.mesContable||v.mes)===mes);
+    const mesMes       = vv.filter(v=>(v.mesContable||v.mes)===mes);
     const mesImporte   = mesMes.reduce((s,v)=>s+(+v.precio),0);
     const mesValor     = mesMes.reduce((s,v)=>s+(+v.valor),0);
     const mesPuntos    = mesMes.reduce((s,v)=>s+(+v.puntos),0);
     const nombresMes   = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
     const[anio,mm]     = mes.split('-');
 
-    document.getElementById('st-ventas').textContent  = ventas.length;
+    document.getElementById('st-ventas').textContent  = vv.length;
     document.getElementById('st-importe').textContent = totalImporte.toFixed(2)+'€';
     document.getElementById('st-valor').textContent   = totalValor.toFixed(2)+'€';
     document.getElementById('st-puntos').textContent  = totalPuntos.toFixed(0);
@@ -892,15 +986,18 @@ function renderStats(){
 
 function renderTrimestres(){
     const anio=parseInt(document.getElementById('trimestreAnio').value);
-    const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
-    const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
+    const{mv:metaV,mp:metaP}=metaVista();
+    const vv=ventasVista();
     const M=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
-    const td=[{n:'T1',e:'Dic · Ene · Feb',m:[`${anio-1}-12`,`${anio}-01`,`${anio}-02`]},{n:'T2',e:'Mar · Abr · May',m:[`${anio}-03`,`${anio}-04`,`${anio}-05`]},{n:'T3',e:'Jun · Jul · Ago',m:[`${anio}-06`,`${anio}-07`,`${anio}-08`]},{n:'T4',e:'Sep · Oct · Nov',m:[`${anio}-09`,`${anio}-10`,`${anio}-11`]}];
+    const td=trimestresDef(anio).map(t=>({...t,e:t.m.map(mm=>M[parseInt(mm.split('-')[1])-1]).join(' · ')}));
+    const a=anclaTrimestreVista();
+    const ib=document.getElementById('trimestreInfo');
+    if(ib)ib.innerHTML=`<strong>Trimestres</strong> — empiezan en ${MESES_LARGO[a-1]}: `+td.map(t=>`${t.n} ${t.e}`).join(' &nbsp;|&nbsp; ')+`<br><small>Los puntos se asignan según el <strong>mes contable</strong> de cada venta.</small>`;
     document.getElementById('trimestreGrid').innerHTML=td.map(t=>{
-        const vt=ventas.filter(v=>t.m.includes(v.mesContable||v.mes));
+        const vt=vv.filter(v=>t.m.includes(v.mesContable||v.mes));
         const ti=vt.reduce((s,v)=>s+(+v.precio),0),tv=vt.reduce((s,v)=>s+(+v.valor),0),tp=vt.reduce((s,v)=>s+(+v.puntos),0);
         const fm=t.m.map(m=>{
-            const mv=ventas.filter(v=>(v.mesContable||v.mes)===m);
+            const mv=vv.filter(v=>(v.mesContable||v.mes)===m);
             const[yy,mm]=m.split('-');
             const mVal=mv.reduce((s,v)=>s+(+v.valor),0);
             const mPts=mv.reduce((s,v)=>s+(+v.puntos),0);
@@ -922,9 +1019,8 @@ function renderTrimestres(){
 }
 
 function renderResumen(){
-    const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
-    const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
-    const mes=document.getElementById('filtroMes').value,lista=ventas.filter(v=>(v.mesContable||v.mes)===mes);
+    const{mv:metaV,mp:metaP}=metaVista();
+    const mes=document.getElementById('filtroMes').value,lista=ventasVista().filter(v=>(v.mesContable||v.mes)===mes);
     const ti=lista.reduce((s,v)=>s+(+v.precio),0),tv=lista.reduce((s,v)=>s+(+v.valor),0),tp=lista.reduce((s,v)=>s+(+v.puntos),0);
     document.getElementById('res-ventas').textContent=lista.length;
     document.getElementById('res-importe').textContent=ti.toFixed(2)+'€';
@@ -945,7 +1041,7 @@ function renderResumen(){
 
 function exportarCSV(){
     const mf=document.getElementById('filtroMes').value,cf=document.getElementById('filtroCategoria').value;
-    let l=[...ventas];if(mf)l=l.filter(v=>(v.mesContable||v.mes)===mf);if(cf)l=l.filter(v=>v.categoria===cf);
+    let l=[...ventasVista()];if(mf)l=l.filter(v=>(v.mesContable||v.mes)===mf);if(cf)l=l.filter(v=>v.categoria===cf);
     l.sort((a,b)=>new Date(b.fecha)-new Date(a.fecha));
     const h=['Fecha','Póliza','Cliente','Tipo','Categoría','Tarifa €','Valor €','Puntos','Mes Contable','Movida','Nota'];
     const r=l.map(v=>[v.fecha,v.poliza,v.cliente,v.tipoNombre,v.categoria,(+v.precio).toFixed(2),(+v.valor).toFixed(2),(+v.puntos).toFixed(0),v.mesContable||v.mes,v.movida?'Sí':'No',v.notaMovida||'']);
@@ -956,9 +1052,10 @@ function exportarCSV(){
 
 function exportarTrimestresCSV(){
     const anio=parseInt(document.getElementById('trimestreAnio').value);
-    const td=[{n:'T1',m:[(anio-1)+'-12',anio+'-01',anio+'-02']},{n:'T2',m:[anio+'-03',anio+'-04',anio+'-05']},{n:'T3',m:[anio+'-06',anio+'-07',anio+'-08']},{n:'T4',m:[anio+'-09',anio+'-10',anio+'-11']}];
+    const td=trimestresDef(anio);
+    const vv=ventasVista();
     const h=['Trimestre','Mes','Ventas','Valor €','Puntos'],r=[];
-    td.forEach(t=>t.m.forEach(m=>{const mv=ventas.filter(v=>(v.mesContable||v.mes)===m);r.push([t.n,m,mv.length,mv.reduce((s,v)=>s+(+v.valor),0).toFixed(2),mv.reduce((s,v)=>s+(+v.puntos),0).toFixed(0)]);}));
+    td.forEach(t=>t.m.forEach(m=>{const mv=vv.filter(v=>(v.mesContable||v.mes)===m);r.push([t.n,m,mv.length,mv.reduce((s,v)=>s+(+v.valor),0).toFixed(2),mv.reduce((s,v)=>s+(+v.puntos),0).toFixed(0)]);}));
     const csv=[h,...r].map(x=>x.map(c=>'"'+c+'"').join(',')).join('\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'}));
     a.download='trimestres_seguros_'+anio+'.csv';a.click();
@@ -1158,15 +1255,15 @@ async function confirmarAplicarRatios(){
 
 function renderChart(){
     const canvas=document.getElementById('chartVentas');if(!canvas||typeof Chart==='undefined')return;
-    const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
-    const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
+    const{mv:metaV,mp:metaP}=metaVista();
+    const vv=ventasVista();
     const hoy=new Date();
     const meses=[];
     for(let i=5;i>=0;i--){const d=new Date(hoy.getFullYear(),hoy.getMonth()-i,1);meses.push(d.toISOString().slice(0,7));}
     const NM=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
     const labels=meses.map(m=>{const[y,mo]=m.split('-');return NM[parseInt(mo)-1]+' '+y.slice(2);});
-    const dv=meses.map(m=>ventas.filter(v=>(v.mesContable||v.mes)===m).reduce((s,v)=>s+(+v.valor),0));
-    const dp=meses.map(m=>ventas.filter(v=>(v.mesContable||v.mes)===m).reduce((s,v)=>s+(+v.puntos),0));
+    const dv=meses.map(m=>vv.filter(v=>(v.mesContable||v.mes)===m).reduce((s,v)=>s+(+v.valor),0));
+    const dp=meses.map(m=>vv.filter(v=>(v.mesContable||v.mes)===m).reduce((s,v)=>s+(+v.puntos),0));
     const datasets=[
         {label:'Valor €',data:dv,backgroundColor:'rgba(22,163,74,0.7)',borderRadius:6,borderSkipped:false},
         {label:'Puntos',data:dp,backgroundColor:'rgba(79,142,247,0.7)',borderRadius:6,borderSkipped:false}
@@ -1183,16 +1280,16 @@ function renderChart(){
 function renderGoal(mes){
     if(!usuarioId)return;
     if(!mes)mes=new Date().toISOString().slice(0,7);
-    const metaV=parseFloat(localStorage.getItem('metaValor_'+usuarioId))||0;
-    const metaP=parseFloat(localStorage.getItem('metaPuntos_'+usuarioId))||0;
+    const{mv:metaV,mp:metaP}=metaVista();
     const card=document.getElementById('cardObjetivo');
     const el=document.getElementById('progresoMeta');
     if(!metaV&&!metaP){if(card)card.style.display='none';return;}
     if(card)card.style.display='';
     const NM=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
     const[yy,mm]=mes.split('-');
-    document.getElementById('objetivo-mes-titulo').textContent='Objetivo — '+NM[parseInt(mm)-1]+' '+yy;
-    const mv=ventas.filter(v=>(v.mesContable||v.mes)===mes);
+    const scopeLbl=esManager()?(vistaScope==='equipo'?' (equipo)':vistaScope==='mio'?' (mis ventas)':' ('+((perfilesMap[vistaScope]||{}).nombre||'').split(' ')[0]+')'):'';
+    document.getElementById('objetivo-mes-titulo').textContent='Objetivo'+scopeLbl+' — '+NM[parseInt(mm)-1]+' '+yy;
+    const mv=ventasVista().filter(v=>(v.mesContable||v.mes)===mes);
     const valor=mv.reduce((s,v)=>s+(+v.valor),0);
     const puntos=mv.reduce((s,v)=>s+(+v.puntos),0);
     const todoConseguido=(metaV?valor>=metaV:true)&&(metaP?puntos>=metaP:true)&&(metaV||metaP);
@@ -1239,7 +1336,7 @@ function exportarCSVHistorial(){
     const mf=document.getElementById('filtroMes').value;
     const cf=document.getElementById('filtroCategoria').value;
     const busq=(document.getElementById('filtroBusqueda')?.value||'').toLowerCase().trim();
-    let l=[...ventas];
+    let l=[...ventasVista()];
     if(mf)l=l.filter(v=>(v.mesContable||v.mes)===mf);
     if(cf)l=l.filter(v=>v.categoria===cf);
     if(busq)l=l.filter(v=>v.cliente.toLowerCase().includes(busq)||v.poliza.toLowerCase().includes(busq));
@@ -1362,6 +1459,7 @@ function renderAdmin(){
         <td><select id="ad_mgr_${p.id}" style="min-width:120px;">${mgrOpts(p)}</select></td>
         <td><input type="number" id="ad_mv_${p.id}" value="${+p.meta_valor||0}" step="0.01" min="0" style="width:85px;"></td>
         <td><input type="number" id="ad_mp_${p.id}" value="${+p.meta_puntos||0}" step="0.01" min="0" style="width:85px;"></td>
+        <td><select id="ad_tri_${p.id}" style="min-width:110px;">${optsMeses(p.trimestre_inicio_mes)}</select></td>
         <td style="text-align:center;"><input type="checkbox" id="ad_act_${p.id}" ${p.activo!==false?'checked':''}></td>
         <td><button class="btn btn-primary btn-sm" onclick="guardarPerfilRow('${p.id}')">💾</button></td>
     </tr>`).join('');
@@ -1398,6 +1496,7 @@ async function guardarPerfilRow(id){
         manager_id:(rol==='comercial'||rol==='ceo')?mgr:null,
         meta_valor:parseFloat(document.getElementById('ad_mv_'+id).value)||0,
         meta_puntos:parseFloat(document.getElementById('ad_mp_'+id).value)||0,
+        trimestre_inicio_mes:parseInt(document.getElementById('ad_tri_'+id).value)||1,
         activo:document.getElementById('ad_act_'+id).checked};
     setSyncing(true);
     const{error}=await db.from('perfiles').update(payload).eq('id',id);
