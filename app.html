@@ -292,9 +292,20 @@
             <input type="month" id="valFiltroMes" onchange="renderValidacion()">
             <input type="text" id="valBusqueda" placeholder="Buscar cliente o póliza..." oninput="renderValidacion()" style="min-width:160px;">
         </div>
+        <div id="semanaBox" style="margin:4px 0 14px;padding:12px 14px;background:var(--bg3);border:1px solid var(--border);border-radius:10px;">
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <span style="font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text3);">📅 Control por semana</span>
+                <button class="btn btn-ghost btn-sm" onclick="setSemanaRapida(0)">Esta semana</button>
+                <button class="btn btn-ghost btn-sm" onclick="setSemanaRapida(-1)">Semana pasada</button>
+                <label style="font-size:0.78rem;color:var(--text3);">o elige un día:</label>
+                <input type="date" id="valSemana" onchange="onSemanaChange()" style="width:auto;">
+                <button id="btnQuitarSemana" class="btn btn-ghost btn-sm" onclick="limpiarSemana()" style="display:none;">✕ Quitar semana</button>
+            </div>
+            <div id="semanaResumen" style="margin-top:12px;"></div>
+        </div>
         <div class="table-wrap">
             <table><thead><tr>
-                <th>Fecha</th><th>Vendedor</th><th>Póliza</th><th>Cliente</th><th>Tipo</th>
+                <th>Alta</th><th>Fecha efecto</th><th>Vendedor</th><th>Póliza</th><th>Cliente</th><th>Tipo</th>
                 <th>Tarifa</th><th>Valor</th><th>Pts</th><th>Estado</th><th>Acciones</th>
             </tr></thead><tbody id="tbodyValidacion"></tbody></table>
         </div>
@@ -537,7 +548,7 @@ function fromSupabase(v){
         tipoNombre:v.tipo_nombre||'',categoria:v.categoria||'',precio:parseFloat(v.precio)||0,
         valor:parseFloat(v.valor)||0,puntos:parseFloat(v.puntos)||0,mes:String(v.mes||'').slice(0,7),
         mesContable:String(v.mes_contable||v.mes||'').slice(0,7),movida:!!v.movida,notaMovida:v.nota_movida||'',
-        notas:v.notas||'',estado:v.estado||'validada'};
+        notas:v.notas||'',estado:v.estado||'validada',alta:v.created_at||''};
 }
 
 function toSupabase(v){
@@ -1372,8 +1383,16 @@ function renderValidacion(){
     if(persona)lista=lista.filter(v=>v.usuarioId===persona);
     if(fmes)lista=lista.filter(v=>(v.mesContable||v.mes)===fmes);
     if(busq)lista=lista.filter(v=>v.cliente.toLowerCase().includes(busq)||v.poliza.toLowerCase().includes(busq));
-    lista.sort((a,b)=>new Date(b.fecha)-new Date(a.fecha));
-    if(!lista.length){tbody.innerHTML='<tr><td colspan="10" class="empty-state">No hay ventas para este filtro</td></tr>';return;}
+    const semana=document.getElementById('valSemana').value;
+    let semL='',semD='';
+    if(semana){
+        const lun=lunesDe(new Date(semana+'T00:00:00')),dom=new Date(lun);dom.setDate(dom.getDate()+6);
+        semL=ymd(lun);semD=ymd(dom);
+        lista=lista.filter(v=>{const a=(v.alta||'').slice(0,10);return a>=semL&&a<=semD;});
+    }
+    renderResumenSemana(semana,semL,semD,persona);
+    lista.sort((a,b)=>String(b.alta||b.fecha).localeCompare(String(a.alta||a.fecha)));
+    if(!lista.length){tbody.innerHTML='<tr><td colspan="11" class="empty-state">No hay ventas para este filtro</td></tr>';return;}
     const badge={pendiente:'<span class="badge badge-pendiente">⏳ pendiente</span>',validada:'<span class="badge badge-validada">✓ validada</span>',rechazada:'<span class="badge badge-rechazada">✗ rechazada</span>'};
     tbody.innerHTML=lista.map(v=>{
         const vend=(perfilesMap[v.usuarioId]||{}).nombre||v.usuarioId.slice(0,8);
@@ -1382,7 +1401,7 @@ function renderValidacion(){
         if(v.estado!=='rechazada')acc.push(`<button class="btn btn-danger btn-sm" title="Rechazar" onclick="validarVenta('${v.id}','rechazada')">✗</button>`);
         acc.push(`<button class="btn btn-ghost btn-sm" title="Editar importes" onclick="abrirEdicion('${v.id}')">✏️</button>`);
         return `<tr class="${v.estado==='pendiente'?'pendiente':v.estado==='rechazada'?'rechazada':''}">
-            <td>${fmt(v.fecha)}</td><td>${vend}</td>
+            <td style="white-space:nowrap;font-size:0.82rem;">${fmtAlta(v.alta)}</td><td style="white-space:nowrap;">${fmt(v.fecha)}</td><td>${vend}</td>
             <td style="font-family:'DM Mono',monospace;">${v.poliza}</td><td>${v.cliente}</td>
             <td><span class="badge badge-${v.categoria}">${v.tipoNombre}</span></td>
             <td>${(+v.precio).toFixed(2)}€</td>
@@ -1392,6 +1411,33 @@ function renderValidacion(){
             <td style="white-space:nowrap;">${acc.join(' ')}</td>
         </tr>`;
     }).join('');
+}
+
+// === Control por semana (según fecha de ALTA / registro) ===
+function lunesDe(d){const x=new Date(d);const dow=(x.getDay()+6)%7;x.setHours(0,0,0,0);x.setDate(x.getDate()-dow);return x;}
+function ymd(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function fmtAlta(ts){if(!ts)return'—';const s=String(ts),f=s.slice(0,10),h=s.slice(11,16),[y,m,d]=f.split('-');if(!d)return'—';return `${d}/${m}/${y.slice(2)}${h?'<br><span style="color:var(--text3);font-size:0.75rem;">'+h+'</span>':''}`;}
+function setSemanaRapida(off){const l=lunesDe(new Date());l.setDate(l.getDate()+off*7);document.getElementById('valSemana').value=ymd(l);onSemanaChange();}
+function onSemanaChange(){if(document.getElementById('valSemana').value){const fm=document.getElementById('valFiltroMes');if(fm)fm.value='';}renderValidacion();}
+function limpiarSemana(){document.getElementById('valSemana').value='';renderValidacion();}
+function renderResumenSemana(semana,semL,semD,persona){
+    const box=document.getElementById('semanaResumen'),btn=document.getElementById('btnQuitarSemana');
+    if(!box)return;
+    if(!semana){box.innerHTML='';if(btn)btn.style.display='none';return;}
+    if(btn)btn.style.display='';
+    let base=ventasUniverso().filter(v=>{const a=(v.alta||'').slice(0,10);return a>=semL&&a<=semD;}).filter(v=>v.estado!=='rechazada');
+    if(persona)base=base.filter(v=>v.usuarioId===persona);
+    const porP={};
+    base.forEach(v=>{const k=v.usuarioId;if(!porP[k])porP[k]={n:0,val:0,pts:0,pend:0};porP[k].n++;porP[k].val+=+v.valor;porP[k].pts+=+v.puntos;if(v.estado==='pendiente')porP[k].pend++;});
+    const cab=s=>s.split('-').slice(1).reverse().join('/');
+    const titulo=`<div style="font-size:0.92rem;font-weight:700;margin-bottom:8px;">Semana del ${cab(semL)} al ${cab(semD)} de ${semL.slice(0,4)} <span style="font-weight:400;color:var(--text3);font-size:0.8rem;">· por fecha de alta</span></div>`;
+    const filas=Object.entries(porP).sort((a,b)=>b[1].val-a[1].val).map(([k,s])=>{
+        const nom=(perfilesMap[k]||{}).nombre||k.slice(0,8);
+        return `<tr><td>${nom}</td><td style="text-align:center;font-weight:600;">${s.n}</td><td style="text-align:right;color:var(--success);font-weight:600;">${s.val.toFixed(2)}€</td><td style="text-align:right;color:var(--accent);font-weight:600;">${s.pts.toFixed(0)}</td><td style="text-align:center;">${s.pend?('<span class="badge badge-pendiente">'+s.pend+' ⏳</span>'):'—'}</td></tr>`;
+    }).join('');
+    if(!filas){box.innerHTML=titulo+'<div style="color:var(--text3);font-size:0.85rem;">Nadie dio de alta ventas esa semana.</div>';return;}
+    const tN=base.length,tV=base.reduce((s,v)=>s+ +v.valor,0),tP=base.reduce((s,v)=>s+ +v.puntos,0);
+    box.innerHTML=titulo+`<div class="table-wrap"><table><thead><tr><th>Persona</th><th style="text-align:center;">Altas</th><th style="text-align:right;">Valor</th><th style="text-align:right;">Puntos</th><th style="text-align:center;">Pend.</th></tr></thead><tbody>${filas}<tr style="border-top:2px solid var(--border);"><td style="font-weight:700;">TOTAL</td><td style="text-align:center;font-weight:700;">${tN}</td><td style="text-align:right;font-weight:700;color:var(--success);">${tV.toFixed(2)}€</td><td style="text-align:right;font-weight:700;color:var(--accent);">${tP.toFixed(0)}</td><td></td></tr></tbody></table></div>`;
 }
 
 function actualizarBadgeValidacion(){
