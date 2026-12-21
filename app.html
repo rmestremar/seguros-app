@@ -1418,7 +1418,7 @@ function lunesDe(d){const x=new Date(d);const dow=(x.getDay()+6)%7;x.setHours(0,
 function ymd(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function fmtAlta(ts){if(!ts)return'—';const s=String(ts),f=s.slice(0,10),h=s.slice(11,16),[y,m,d]=f.split('-');if(!d)return'—';return `${d}/${m}/${y.slice(2)}${h?'<br><span style="color:var(--text3);font-size:0.75rem;">'+h+'</span>':''}`;}
 function setSemanaRapida(off){const l=lunesDe(new Date());l.setDate(l.getDate()+off*7);document.getElementById('valSemana').value=ymd(l);onSemanaChange();}
-function onSemanaChange(){if(document.getElementById('valSemana').value){const fm=document.getElementById('valFiltroMes');if(fm)fm.value='';}renderValidacion();}
+function onSemanaChange(){if(document.getElementById('valSemana').value){const fm=document.getElementById('valFiltroMes');if(fm)fm.value='';const es=document.getElementById('valEstado');if(es)es.value='';}renderValidacion();}
 function limpiarSemana(){document.getElementById('valSemana').value='';renderValidacion();}
 function renderResumenSemana(semana,semL,semD,persona){
     const box=document.getElementById('semanaResumen'),btn=document.getElementById('btnQuitarSemana');
